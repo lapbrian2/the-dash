@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Dash — Developer Command Center</title>
+<link rel="stylesheet" href="node_modules/@xterm/xterm/css/xterm.css">
+<style>
+/* ─── RESET & BASE ─── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg: #0a0a0b;
+  --surface: #111113;
+  --surface-2: #1a1a1d;
+  --border: #2a2a2e;
+  --text: #e4e4e7;
+  --text-dim: #71717a;
+  --accent: #dc2626;
+  --accent-glow: rgba(220, 38, 38, 0.15);
+  --green: #22c55e;
+  --amber: #f59e0b;
+  --blue: #3b82f6;
+  --font: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', 'Fira Code', monospace;
+}
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); overflow: hidden; }
+a { color: var(--accent); text-decoration: none; }
+
+/* ─── LAYOUT ─── */
+.app { display: grid; grid-template-columns: 300px 1fr 320px; grid-template-rows: 56px 1fr; height: 100vh; gap: 1px; background: var(--border); }
+.header { grid-column: 1 / -1; background: var(--bg); display: flex; align-items: center; padding: 0 20px; gap: 16px; }
+.header h1 { font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim); }
+.header .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 2s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; box-shadow: 0 0 0 0 var(--accent-glow); } 50% { opacity: 0.6; box-shadow: 0 0 12px 4px var(--accent-glow); } }
+.header .stats { margin-left: auto; display: flex; gap: 24px; font-size: 11px; color: var(--text-dim); }
+.header .stats span { color: var(--text); font-weight: 600; }
+
+.left { background: var(--surface); overflow-y: auto; padding: 16px; }
+.center { background: var(--bg); display: flex; flex-direction: column; overflow: hidden; }
+.right { background: var(--surface); overflow-y: auto; padding: 16px; }
+
+/* ─── SCROLLBAR ─── */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+/* ─── LEFT PANEL: PROJECTS ─── */
+.section-title { font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-dim); margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.project-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 12px; margin-bottom: 8px; cursor: pointer; transition: border-color 0.2s; }
+.project-card:hover { border-color: var(--accent); }
+.project-card .name { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+.project-card .meta { font-size: 10px; color: var(--text-dim); display: flex; gap: 12px; }
+.project-card .status { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.status-active { background: var(--green); }
+.status-idle { background: var(--amber); }
+.status-archived { background: var(--text-dim); }
+
+/* ─── CENTER: TERRAIN + CHART ─── */
+.terrain-container { flex: 1; position: relative; min-height: 0; }
+.terrain-container canvas { display: block; width: 100% !important; height: 100% !important; }
+.chart-container { height: 200px; padding: 16px; background: var(--surface); border-top: 1px solid var(--border); }
+.chart-title { font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-dim); margin-bottom: 12px; }
+.chart { display: flex; align-items: flex-end; gap: 3px; height: 140px; }
+.bar { flex: 1; background: var(--accent); border-radius: 2px 2px 0 0; min-width: 4px; position: relative; transition: height 0.6s cubic-bezier(0.16, 1, 0.3, 1), background 0.3s; cursor: pointer; }
+.bar:hover { background: #ef4444; }
+.bar .tooltip { display: none; position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); background: var(--surface-2); border: 1px solid var(--border); padding: 4px 8px; font-size: 10px; white-space: nowrap; border-radius: 3px; margin-bottom: 4px; pointer-events: none; }
+.bar:hover .tooltip { display: block; }
+.bar-zero { background: var(--surface-2); }
+
+/* ─── TERMINAL PANEL ─── */
+#terminal-panel {
+  display: none;
+  position: fixed;
+  top: 56px; left: 300px; right: 320px; bottom: 0;
+  background: #0c0c10;
+  z-index: 50;
+  flex-direction: column;
+}
+#terminal-panel.open { display: flex; }
+#terminal-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+#terminal-header-left { display: flex; align-items: center; gap: 12px; }
+#terminal-title { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; color: var(--accent); }
+.terminal-status { font-size: 9px; font-weight: 600; letter-spacing: 0.08em; padding: 2px 8px; border-radius: 2px; }
+.terminal-status.connected { background: rgba(34,197,94,0.15); color: var(--green); }
+.terminal-status.disconnected { background: rgba(220,38,38,0.15); color: var(--accent); }
+.terminal-btn {
+  font-family: var(--font); font-size: 10px; font-weight: 600;
+  letter-spacing: 0.08em; padding: 4px 12px;
+  background: var(--surface-2); color: var(--text-dim); border: 1px solid var(--border);
+  border-radius: 2px; cursor: pointer; transition: all 0.2s;
+}
+.terminal-btn:hover { color: var(--text); border-color: var(--text-dim); }
+.terminal-btn.close-btn:hover { border-color: var(--accent); color: var(--accent); }
+#terminal-container { flex: 1; padding: 8px; overflow: hidden; }
+.xterm-viewport { background-color: #0c0c10 !important; }
+
+/* ─── RIGHT PANEL: ACTIONS ─── */
+.action-tile { background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 12px; margin-bottom: 8px; cursor: pointer; transition: border-color 0.2s, background 0.2s; }
+.action-tile:hover { border-color: var(--accent); background: var(--accent-glow); }
+.action-tile .icon { font-size: 14px; margin-bottom: 6px; color: var(--accent); }
+.action-tile .label { font-size: 11px; font-weight: 600; }
+.action-tile .desc { font-size: 10px; color: var(--text-dim); margin-top: 4px; line-height: 1.4; }
+
+/* ─── STAT CARDS ─── */
+.stat-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+.stat-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 10px; text-align: center; }
+.stat-card .value { font-size: 24px; font-weight: 700; color: var(--text); }
+.stat-card .label { font-size: 9px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim); margin-top: 4px; }
+.stat-card .value.accent { color: var(--accent); }
+
+/* ─── RECENT COMMITS ─── */
+.commit-list { margin-top: 16px; }
+.commit { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.commit:last-child { border-bottom: none; }
+.commit .msg { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.commit .time { font-size: 10px; color: var(--text-dim); margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- HEADER -->
+  <div class="header">
+    <div class="pulse"></div>
+    <h1>The Dash</h1>
+    <div class="stats">
+      <div><span id="h-commits">0</span> commits (30d)</div>
+      <div><span id="h-streak">0</span> day streak</div>
+      <div><span id="h-active">0</span> active days</div>
+    </div>
+  </div>
+
+  <!-- LEFT: PROJECTS -->
+  <div class="left">
+    <div class="section-title">Projects</div>
+    <div id="projects"></div>
+
+    <div class="section-title" style="margin-top: 20px;">Recent Commits</div>
+    <div id="recent-commits" class="commit-list"></div>
+  </div>
+
+  <!-- CENTER: 3D TERRAIN + CHART + TERMINAL -->
+  <div class="center">
+    <!-- Terminal panel (overlays center when open) -->
+    <div id="terminal-panel">
+      <div id="terminal-header">
+        <div id="terminal-header-left">
+          <span id="terminal-title">CLAUDE CODE</span>
+          <span class="terminal-status disconnected" id="terminal-status">DISCONNECTED</span>
+        </div>
+        <div>
+          <button class="terminal-btn close-btn" onclick="closeTerminal()">&#x2715; CLOSE</button>
+        </div>
+      </div>
+      <div id="terminal-container"></div>
+    </div>
+    <div class="terrain-container" id="terrain"></div>
+    <div class="chart-container">
+      <div class="chart-title">Daily Activity (30 days)</div>
+      <div class="chart" id="chart"></div>
+    </div>
+  </div>
+
+  <!-- RIGHT: ACTIONS + STATS -->
+  <div class="right">
+    <div class="stat-row">
+      <div class="stat-card"><div class="value accent" id="s-total">0</div><div class="label">Total Commits</div></div>
+      <div class="stat-card"><div class="value" id="s-avg">0</div><div class="label">Avg / Day</div></div>
+    </div>
+
+    <div class="section-title">Quick Actions</div>
+    <div id="actions"></div>
+  </div>
+</div>
+
+<!-- THREE.JS + XTERM -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script type="module">
+import { Terminal } from '/node_modules/@xterm/xterm/lib/xterm.mjs';
+import { FitAddon } from '/node_modules/@xterm/addon-fit/lib/addon-fit.mjs';
+window._Terminal = Terminal;
+window._FitAddon = FitAddon;
+</script>
+<script>
+(function() {
+  'use strict';
+
+  // ─── STATE ───
+  let sessionData = { commits: [], days: [], totalCommits: 0, activeDays: 0, streak: 0 };
+
+  // ─── DEMO PROJECTS (replace with your own) ───
+  const PROJECTS = [
+    { name: 'my-web-app', status: 'active', tech: 'Next.js / React', commits: 42 },
+    { name: 'api-server', status: 'active', tech: 'Node.js / Express', commits: 28 },
+    { name: 'design-system', status: 'active', tech: 'Storybook / CSS', commits: 15 },
+    { name: 'cli-tool', status: 'idle', tech: 'Python / Click', commits: 8 },
+    { name: 'landing-page', status: 'archived', tech: 'HTML / GSAP', commits: 5 },
+  ];
+
+  // ─── DEMO ACTIONS (replace with your own prompts/workflows) ───
+  const ACTIONS = [
+    { icon: '▸', label: 'Launch Claude', desc: 'Open an embedded Claude Code terminal', action: 'terminal' },
+    { icon: '○', label: 'Continue', desc: 'Pick up where the last session left off' },
+    { icon: '◆', label: 'Plan', desc: 'Think before building — architecture first' },
+    { icon: '→', label: 'Ship', desc: 'Deploy and announce what you built' },
+    { icon: '⬡', label: 'Debug', desc: 'Root cause investigation, not patches' },
+    { icon: '◇', label: 'Refactor', desc: 'Find complexity to remove' },
+    { icon: '▽', label: 'Security', desc: 'Pre-deploy security audit' },
+    { icon: '▷', label: 'Research', desc: 'Discover frontier techniques' },
+    { icon: '◎', label: 'End Session', desc: 'Save everything learned today' },
+  ];
+
+  // ─── RENDER PROJECTS ───
+  function renderProjects() {
+    const el = document.getElementById('projects');
+    el.innerHTML = PROJECTS.map(p => `
+      <div class="project-card">
+        <div class="name"><span class="status status-${p.status}"></span>${p.name}</div>
+        <div class="meta"><span>${p.tech}</span><span>${p.commits} commits</span></div>
+      </div>
+    `).join('');
+  }
+
+  // ─── RENDER ACTIONS ───
+  function renderActions() {
+    const el = document.getElementById('actions');
+    el.innerHTML = ACTIONS.map(a => {
+      const onclick = a.action === 'terminal'
+        ? 'openTerminal()'
+        : `alert('Hook up your prompt here: ${a.label}')`;
+      return `
+      <div class="action-tile" onclick="${onclick}">
+        <div class="icon">${a.icon}</div>
+        <div class="label">${a.label}</div>
+        <div class="desc">${a.desc}</div>
+      </div>`;
+    }).join('');
+  }
+
+  // ─── RENDER CHART ───
+  function renderChart(days) {
+    const el = document.getElementById('chart');
+    const max = Math.max(...days.map(d => d.commits), 1);
+    el.innerHTML = days.map(d => {
+      const h = d.commits === 0 ? 2 : (d.commits / max) * 130 + 10;
+      const cls = d.commits === 0 ? 'bar bar-zero' : 'bar';
+      return `<div class="${cls}" style="height:${h}px"><div class="tooltip">${d.date}: ${d.commits} commits</div></div>`;
+    }).join('');
+  }
+
+  // ─── RENDER COMMITS ───
+  function renderCommits(commits) {
+    const el = document.getElementById('recent-commits');
+    const recent = commits.slice(0, 15);
+    el.innerHTML = recent.map(c => {
+      const ago = timeAgo(c.timestamp);
+      return `<div class="commit"><div class="msg">${esc(c.message || 'No message')}</div><div class="time">${ago}</div></div>`;
+    }).join('') || '<div style="font-size:11px;color:var(--text-dim)">No commits in last 30 days</div>';
+  }
+
+  // ─── UPDATE STATS ───
+  function updateStats(data) {
+    animateCount('h-commits', data.totalCommits);
+    animateCount('h-streak', data.streak);
+    animateCount('h-active', data.activeDays);
+    animateCount('s-total', data.totalCommits);
+    const avg = data.activeDays > 0 ? (data.totalCommits / 30).toFixed(1) : '0';
+    document.getElementById('s-avg').textContent = avg;
+  }
+
+  function animateCount(id, target) {
+    const el = document.getElementById(id);
+    const start = parseInt(el.textContent) || 0;
+    const diff = target - start;
+    if (diff === 0) return;
+    const steps = 30;
+    let step = 0;
+    const timer = setInterval(() => {
+      step++;
+      el.textContent = Math.round(start + (diff * (step / steps)));
+      if (step >= steps) { el.textContent = target; clearInterval(timer); }
+    }, 20);
+  }
+
+  function timeAgo(ts) {
+    const s = Math.floor((Date.now() - ts) / 1000);
+    if (s < 60) return 'just now';
+    if (s < 3600) return Math.floor(s / 60) + 'm ago';
+    if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+    return Math.floor(s / 86400) + 'd ago';
+  }
+
+  function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+  // ─── THREE.JS TERRAIN ───
+  let scene, camera, renderer, terrain, frameId;
+  const mouse = { x: 0, y: 0 };
+
+  function initTerrain() {
+    const container = document.getElementById('terrain');
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+
+    scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x0a0a0b, 0.025);
+
+    camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 100);
+    camera.position.set(0, 8, 14);
+    camera.lookAt(0, 0, 0);
+
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(w, h);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setClearColor(0x0a0a0b, 1);
+    container.appendChild(renderer.domElement);
+
+    // Lights
+    const ambient = new THREE.AmbientLight(0x333340, 0.6);
+    scene.add(ambient);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.4);
+    dirLight.position.set(5, 10, 5);
+    scene.add(dirLight);
+    const accent = new THREE.PointLight(0xdc2626, 0.8, 20);
+    accent.position.set(-3, 5, 3);
+    scene.add(accent);
+
+    // Grid floor
+    const grid = new THREE.GridHelper(30, 60, 0x1a1a1d, 0x1a1a1d);
+    grid.position.y = -0.01;
+    scene.add(grid);
+
+    buildTerrain(sessionData.days);
+
+    // Mouse tracking
+    window.addEventListener('mousemove', e => {
+      mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+      mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    });
+
+    window.addEventListener('resize', () => {
+      const w2 = container.clientWidth;
+      const h2 = container.clientHeight;
+      camera.aspect = w2 / h2;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w2, h2);
+    });
+
+    animate();
+  }
+
+  function buildTerrain(days) {
+    if (terrain) scene.remove(terrain);
+    terrain = new THREE.Group();
+
+    const max = Math.max(...days.map(d => d.commits), 1);
+    const cols = days.length;
+    const spacing = 0.45;
+    const offsetX = (cols * spacing) / 2;
+
+    days.forEach((d, i) => {
+      const h = d.commits === 0 ? 0.05 : (d.commits / max) * 4 + 0.1;
+      const geo = new THREE.BoxGeometry(spacing * 0.8, h, spacing * 0.8);
+      const intensity = d.commits / max;
+      const color = new THREE.Color().lerpColors(
+        new THREE.Color(0x2a2a2e),
+        new THREE.Color(0xdc2626),
+        intensity
+      );
+      const mat = new THREE.MeshPhongMaterial({
+        color,
+        emissive: color.clone().multiplyScalar(0.15),
+        shininess: 30,
+        transparent: true,
+        opacity: 0.9,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(i * spacing - offsetX, h / 2, 0);
+      terrain.add(mesh);
+
+      // Peak label for high-activity days
+      if (d.commits >= max * 0.7 && d.commits > 2) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 128; canvas.height = 32;
+        const ctx = canvas.getContext('2d');
+        ctx.font = '14px monospace';
+        ctx.fillStyle = '#dc2626';
+        ctx.textAlign = 'center';
+        ctx.fillText(d.commits + '', 64, 20);
+        const tex = new THREE.CanvasTexture(canvas);
+        const spriteMat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.8 });
+        const sprite = new THREE.Sprite(spriteMat);
+        sprite.position.set(i * spacing - offsetX, h + 0.6, 0);
+        sprite.scale.set(1.2, 0.3, 1);
+        terrain.add(sprite);
+      }
+    });
+
+    // Contour lines
+    for (let y = 1; y <= 4; y++) {
+      const points = [];
+      days.forEach((d, i) => {
+        const h = d.commits === 0 ? 0.05 : (d.commits / max) * 4 + 0.1;
+        if (h >= y) {
+          points.push(new THREE.Vector3(i * spacing - offsetX, y, spacing * 0.5));
+        }
+      });
+      if (points.length > 1) {
+        const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
+        const lineMat = new THREE.LineBasicMaterial({ color: 0xdc2626, transparent: true, opacity: 0.15 });
+        terrain.add(new THREE.Line(lineGeo, lineMat));
+      }
+    }
+
+    scene.add(terrain);
+  }
+
+  function animate() {
+    frameId = requestAnimationFrame(animate);
+    const t = Date.now() * 0.001;
+
+    // Gentle camera sway from mouse
+    camera.position.x += (mouse.x * 2 - camera.position.x) * 0.02;
+    camera.position.y += (8 + mouse.y * 1.5 - camera.position.y) * 0.02;
+    camera.lookAt(0, 1, 0);
+
+    // Subtle terrain breathing
+    if (terrain) {
+      terrain.children.forEach((child, i) => {
+        if (child.isMesh) {
+          child.position.y += Math.sin(t * 1.5 + i * 0.3) * 0.001;
+        }
+      });
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  // ─── WEBSOCKET ───
+  function connectWS() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}`);
+
+    ws.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'session-data') {
+        sessionData = msg.data;
+        renderChart(sessionData.days);
+        renderCommits(sessionData.commits);
+        updateStats(sessionData);
+        buildTerrain(sessionData.days);
+      }
+    };
+
+    ws.onclose = () => setTimeout(connectWS, 3000);
+    ws.onerror = () => ws.close();
+  }
+
+  // ─── FALLBACK: Generate demo data if no WebSocket ───
+  function generateDemoData() {
+    const days = [];
+    const commits = [];
+    for (let i = 29; i >= 0; i--) {
+      const d = new Date(Date.now() - i * 86400000);
+      const count = Math.random() > 0.3 ? Math.floor(Math.random() * 12) + 1 : 0;
+      days.push({ date: d.toISOString().slice(0, 10), commits: count });
+      for (let j = 0; j < count; j++) {
+        commits.push({
+          hash: Math.random().toString(36).slice(2, 10),
+          author: 'developer',
+          timestamp: d.getTime() + j * 3600000,
+          message: ['feat: add new component', 'fix: resolve auth bug', 'refactor: clean utils', 'docs: update readme', 'chore: bump deps'][Math.floor(Math.random() * 5)]
+        });
+      }
+    }
+    return {
+      commits, days,
+      totalCommits: commits.length,
+      activeDays: days.filter(d => d.commits > 0).length,
+      streak: (() => { let s = 0; for (let i = days.length - 1; i >= 0; i--) { if (days[i].commits > 0) s++; else break; } return s; })(),
+    };
+  }
+
+  // ─── TERMINAL ───
+  let term = null;
+  let termWs = null;
+  let fitAddon = null;
+
+  window.openTerminal = function() {
+    const panel = document.getElementById('terminal-panel');
+    panel.classList.add('open');
+
+    if (!term && window._Terminal) {
+      term = new window._Terminal({
+        fontFamily: "'Cascadia Code', 'JetBrains Mono', 'Fira Code', monospace",
+        fontSize: 13,
+        theme: {
+          background: '#0c0c10',
+          foreground: '#b8b8b8',
+          cursor: '#dc2626',
+          cursorAccent: '#0c0c10',
+          selectionBackground: 'rgba(220, 38, 38, 0.3)',
+        },
+        cursorBlink: true,
+        cursorStyle: 'bar',
+        allowProposedApi: true,
+      });
+
+      fitAddon = new window._FitAddon();
+      term.loadAddon(fitAddon);
+
+      const container = document.getElementById('terminal-container');
+      term.open(container);
+      setTimeout(() => fitAddon.fit(), 100);
+
+      // Connect to PTY via WebSocket
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      termWs = new WebSocket(`${proto}://${location.host}?mode=terminal`);
+
+      termWs.onopen = () => {
+        document.getElementById('terminal-status').className = 'terminal-status connected';
+        document.getElementById('terminal-status').textContent = 'CONNECTED';
+      };
+
+      termWs.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
+        if (msg.type === 'output') term.write(msg.data);
+        if (msg.type === 'exit') {
+          term.write('\r\n[Session ended]\r\n');
+          document.getElementById('terminal-status').className = 'terminal-status disconnected';
+          document.getElementById('terminal-status').textContent = 'ENDED';
+        }
+        if (msg.type === 'error') {
+          term.write(`\r\nError: ${msg.message}\r\n`);
+        }
+      };
+
+      termWs.onclose = () => {
+        document.getElementById('terminal-status').className = 'terminal-status disconnected';
+        document.getElementById('terminal-status').textContent = 'DISCONNECTED';
+      };
+
+      // Send keystrokes to PTY
+      term.onData(data => {
+        if (termWs && termWs.readyState === WebSocket.OPEN) {
+          termWs.send(JSON.stringify({ type: 'input', data }));
+        }
+      });
+
+      // Handle resize
+      const ro = new ResizeObserver(() => {
+        if (fitAddon) {
+          fitAddon.fit();
+          if (termWs && termWs.readyState === WebSocket.OPEN) {
+            termWs.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+          }
+        }
+      });
+      ro.observe(container);
+    }
+  };
+
+  window.closeTerminal = function() {
+    const panel = document.getElementById('terminal-panel');
+    panel.classList.remove('open');
+    if (termWs) { try { termWs.close(); } catch {} termWs = null; }
+    if (term) { term.dispose(); term = null; fitAddon = null; }
+    document.getElementById('terminal-status').className = 'terminal-status disconnected';
+    document.getElementById('terminal-status').textContent = 'DISCONNECTED';
+  };
+
+  // ─── INIT ───
+  renderProjects();
+  renderActions();
+
+  // Try WebSocket, fall back to demo data
+  try {
+    connectWS();
+  } catch {
+    sessionData = generateDemoData();
+  }
+
+  // Always show something immediately
+  if (sessionData.days.length === 0) {
+    sessionData = generateDemoData();
+    renderChart(sessionData.days);
+    renderCommits(sessionData.commits);
+    updateStats(sessionData);
+  }
+
+  // Wait for DOM, then init Three.js
+  requestAnimationFrame(() => {
+    initTerrain();
+    // Render chart/commits with demo data until WS connects
+    renderChart(sessionData.days);
+    renderCommits(sessionData.commits);
+    updateStats(sessionData);
+  });
+
+})();
+</script>
+</body>
+</html>
